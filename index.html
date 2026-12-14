@@ -1988,7 +1988,6 @@
         <div class="loan-wizard-top">
           <h2 id="installment-detail-title">Installment Details</h2>
           <div class="loan-wizard-top-actions">
-            <button class="ghost" type="button" id="installment-detail-download">Download</button>
             <button class="icon-btn" type="button" id="installment-detail-close" aria-label="Close">×</button>
           </div>
         </div>
@@ -2003,7 +2002,6 @@
               <div class="detail-section" id="detail-payment-history-section">
                 <div class="detail-section-head">
                   <h3>Payment History</h3>
-                  <button class="ghost" type="button" id="detail-history-clear-all" hidden>Clear all</button>
                 </div>
                 <div class="table-wrap">
                   <table>
@@ -2029,6 +2027,7 @@
               <div class="detail-section" id="detail-entries-section" hidden>
                 <div class="detail-section-head">
                   <h3>Generate Entries</h3>
+                  <button class="ghost danger-text" type="button" id="detail-entries-delete" hidden>Delete</button>
                 </div>
                 <div class="entries-wrap">
                   <div class="table-wrap">
@@ -2811,8 +2810,11 @@ function openActionMenu(btn) {
   if (type === "installment") {
     const row = repaymentSchedule.find((item) => item.no === id);
     const isPaid = row?.paymentStatus === "Paid";
-    editBtn.disabled = isPaid;
-    editBtn.title = isPaid ? "Paid installment cannot register payment. Use View Details." : "";
+    const canRegister = canRegisterInstallmentPayment(row);
+    editBtn.disabled = !canRegister;
+    editBtn.title = canRegister
+      ? ""
+      : "Installment is fully paid. Use View Details.";
     editBtn.hidden = false;
     viewBtn.disabled = !isPaid;
     viewBtn.title = isPaid ? "" : "View Details is available only for Paid installments.";
@@ -2901,8 +2903,8 @@ actionMenu.addEventListener("click", (e) => {
       return;
     }
     if (action === "edit") {
-      if (row.paymentStatus === "Paid") {
-        showToast("Paid installment cannot register payment. Please use View Details.");
+      if (!canRegisterInstallmentPayment(row)) {
+        showToast("Installment is fully paid. Please use View Details.");
         return;
       }
       openRegisterPayment(row);
@@ -4414,10 +4416,8 @@ function rebuildPaymentHistory(row, entries) {
 function renderDetailPaymentHistory(row) {
   const section = document.getElementById("detail-payment-history-section");
   const body = document.getElementById("detail-payment-history-rows");
-  const clearAllBtn = document.getElementById("detail-history-clear-all");
   const history = Array.isArray(row.paymentHistory) ? row.paymentHistory : [];
   section.hidden = false;
-  if (clearAllBtn) clearAllBtn.hidden = installmentDetailReadOnly || !history.length;
   if (!history.length) {
     body.innerHTML = `<tr><td class="empty" colspan="${installmentDetailReadOnly ? 9 : 10}">No payment history yet.</td></tr>`;
     return;
@@ -4444,9 +4444,12 @@ function renderDetailPaymentHistory(row) {
 function renderDetailEntries(row, forceShow = false) {
   const section = document.getElementById("detail-entries-section");
   const body = document.getElementById("detail-entry-rows");
+  const deleteBtn = document.getElementById("detail-entries-delete");
   const lines = Array.isArray(row.entryLines) ? row.entryLines : [];
-  if (!forceShow && (!lines.length || row.generateEntry !== "Yes")) {
+  const showEntries = forceShow || (lines.length && row.generateEntry === "Yes");
+  if (!showEntries) {
     section.hidden = true;
+    if (deleteBtn) deleteBtn.hidden = true;
     body.innerHTML = "";
     document.getElementById("detail-entry-debit-total").textContent = formatMoney(0);
     document.getElementById("detail-entry-credit-total").textContent = formatMoney(0);
@@ -4467,6 +4470,9 @@ function renderDetailEntries(row, forceShow = false) {
   document.getElementById("detail-entry-debit-total").textContent = formatMoney(debitTotal);
   document.getElementById("detail-entry-credit-total").textContent = formatMoney(creditTotal);
   section.hidden = false;
+  if (deleteBtn) {
+    deleteBtn.hidden = installmentDetailReadOnly || !lines.length;
+  }
 }
 
 function closeInstallmentDetailScreen() {
@@ -4511,37 +4517,6 @@ function ensureInstallmentEntryLines(row) {
     row.entryLines = buildInstallmentEntryLines(row, product);
   }
   return Array.isArray(row.entryLines) ? row.entryLines : [];
-}
-
-function downloadInstallmentDetailEntries() {
-  const row = getViewingInstallmentRow();
-  if (!row) return;
-  const lines = ensureInstallmentEntryLines(row);
-  if (!lines.length) {
-    showToast("No generate entries available to download.");
-    return;
-  }
-  const header = ["Account", "Narration", "Debit", "Credit"];
-  const rows = lines.map((line) => [
-    line.account,
-    line.narration,
-    line.debit ? Number(line.debit).toFixed(2) : "0.00",
-    line.credit ? Number(line.credit).toFixed(2) : "0.00"
-  ]);
-  const csv = [header, ...rows]
-    .map((cols) => cols.map((value) => `"${String(value).replace(/"/g, '""')}"`).join(","))
-    .join("\n");
-  const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement("a");
-  const ref = loanForm.elements.reference?.value || "installment";
-  link.href = url;
-  link.download = `installment-${row.no}-entries-${ref}.csv`;
-  document.body.appendChild(link);
-  link.click();
-  link.remove();
-  URL.revokeObjectURL(url);
-  showToast("Generate entries downloaded.", "ok");
 }
 
 function openInstallmentDetail(row, options = {}) {
@@ -5206,10 +5181,37 @@ function restoreRegisteredPayments(row) {
   return [];
 }
 
+function installmentRowPaidTotal(row) {
+  if (!row) return 0;
+  if (Array.isArray(row.paymentHistory) && row.paymentHistory.length) {
+    return roundMoney(row.paymentHistory.reduce((sum, item) => sum + Number(item.actualPaymentAmount || 0), 0));
+  }
+  if (Array.isArray(row.registeredPayments) && row.registeredPayments.length) {
+    return roundMoney(row.registeredPayments.reduce((sum, item) => sum + Number(item.paymentAmount || 0), 0));
+  }
+  return roundMoney(row.actualPaymentAmount || 0);
+}
+
+function installmentRowAmountDue(row) {
+  if (!row) return 0;
+  const emi = roundMoney(row.emi);
+  const paid = installmentRowPaidTotal(row);
+  if (paid > 0) return roundMoney(Math.max(0, emi - paid));
+  if (row.registeredAmountDue != null) return roundMoney(Math.max(0, row.registeredAmountDue));
+  return emi;
+}
+
+function canRegisterInstallmentPayment(row) {
+  if (!row) return false;
+  if (row.paymentStatus !== "Paid") return true;
+  // Allow more Register Payment when Amount Due remains after a partial payment.
+  return installmentRowAmountDue(row) > 0;
+}
+
 function openRegisterPayment(row) {
   if (!row) return;
-  if (row.paymentStatus === "Paid") {
-    showToast("Paid installment cannot register payment. Please use View Details.");
+  if (!canRegisterInstallmentPayment(row)) {
+    showToast("Installment is fully paid. Please use View Details.");
     return;
   }
   closeMenus();
@@ -5488,7 +5490,6 @@ document.getElementById("payment-confirm").addEventListener("click", () => {
 document.getElementById("payment-close").addEventListener("click", closePaymentScreen);
 
 document.getElementById("installment-detail-close").addEventListener("click", closeInstallmentDetailScreen);
-document.getElementById("installment-detail-download").addEventListener("click", downloadInstallmentDetailEntries);
 
 document.getElementById("detail-payment-history-rows").addEventListener("click", (e) => {
   const btn = e.target.closest("[data-delete-history]");
@@ -5500,29 +5501,37 @@ document.getElementById("detail-payment-history-rows").addEventListener("click",
   const history = Array.isArray(row.paymentHistory) ? row.paymentHistory.slice() : [];
   if (index < 0 || index >= history.length) return;
   history.splice(index, 1);
+  // Keep Generate Entries intact when deleting Payment History.
+  const keptGenerateEntry = row.generateEntry;
+  const keptLastGenerated = row.lastGenerated;
+  const keptEntryLines = Array.isArray(row.entryLines)
+    ? row.entryLines.map((line) => ({ ...line }))
+    : [];
   rebuildPaymentHistory(row, history.map((item) => ({
     paymentDateIso: item.paymentDateIso,
     actualPaymentAmount: item.actualPaymentAmount,
     method: item.method,
     prepaymentAmount: item.prepaymentAmount || 0
   })).filter((item) => item.paymentDateIso && item.actualPaymentAmount));
-  clearInstallmentGeneratedEntries(row);
+  row.generateEntry = keptGenerateEntry;
+  row.lastGenerated = keptLastGenerated;
+  row.entryLines = keptEntryLines;
   refreshInstallmentDetailView(row);
   renderRepaymentTable();
   showToast("Payment removed from history.", "ok");
 });
 
-document.getElementById("detail-history-clear-all").addEventListener("click", () => {
+document.getElementById("detail-entries-delete").addEventListener("click", () => {
   if (installmentDetailReadOnly) return;
   const row = repaymentSchedule.find((item) => item.no === viewingInstallmentNo);
   if (!row) return;
-  const history = Array.isArray(row.paymentHistory) ? row.paymentHistory : [];
-  if (!history.length) return;
-  rebuildPaymentHistory(row, []);
+  if (!Array.isArray(row.entryLines) || !row.entryLines.length) return;
+  if (!confirm(`Delete generate entries for installment ${row.no}?`)) return;
+  // Delete Generate Entries only; Payment History stays unchanged.
   clearInstallmentGeneratedEntries(row);
   refreshInstallmentDetailView(row);
   renderRepaymentTable();
-  showToast("All payment history cleared.", "ok");
+  showToast("Generate entries deleted.", "ok");
 });
 
 document.getElementById("loan-cancel").addEventListener("click", closeLoanWizard);
@@ -5630,7 +5639,7 @@ function toIsoDate(date) {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
 }
 
-function buildRepaymentSnapshotFromLoan(loan, { asPaid = true } = {}) {
+function buildRepaymentSnapshotFromLoan(loan, { asPaid = false } = {}) {
   const principal = roundMoney(loan.totalLoanAmount);
   const months = Number(loan.tenure) || 0;
   const rate = Number(loan.interestRate) || 0;
@@ -5701,6 +5710,7 @@ function buildRepaymentSnapshotFromLoan(loan, { asPaid = true } = {}) {
     };
     if (asPaid) {
       row.entryLines = buildInstallmentEntryLines(row, product);
+      row.detailFallback = true;
     }
     rows.push(row);
   }
@@ -5806,7 +5816,8 @@ function repaymentRowsForLoanDetails(loan) {
   if (Array.isArray(loan.details?.repayments) && loan.details.repayments.length) {
     return loan.details.repayments.map((row) => ({ ...row }));
   }
-  return buildRepaymentSnapshotFromLoan(loan, { asPaid: true });
+  // Keep fallback schedule Unpaid so Edit / Monthly Repayment can still Register Payment.
+  return buildRepaymentSnapshotFromLoan(loan, { asPaid: false });
 }
 
 function ensureLoanDetails(loan) {
@@ -5917,7 +5928,11 @@ function loanDetailDisbursementHtml(loan) {
 }
 
 function loanDetailRepaymentHtml(loan) {
-  const rows = (loan.details?.repayments || []).filter((row) => row.paymentStatus === "Paid");
+  let rows = (loan.details?.repayments || []).filter((row) => row.paymentStatus === "Paid");
+  // Detail view only: if nothing is Paid yet, show a paid preview schedule (do not persist).
+  if (!rows.length) {
+    rows = buildRepaymentSnapshotFromLoan(loan, { asPaid: true });
+  }
   return `
     <div class="detail-section">
       <h3>Monthly Repayment</h3>
@@ -6059,12 +6074,14 @@ function restoreDisbursementsFromLoan(loan) {
 
 function restoreRepaymentScheduleFromLoan(loan) {
   const saved = Array.isArray(loan.details?.repayments) ? loan.details.repayments : [];
-  if (!saved.length) {
+  const usable = saved.filter((row) => !row.detailFallback);
+  // Ignore detail-only Paid previews so Monthly Repayment stays Unpaid for Register Payment.
+  if (!usable.length) {
     repaymentKey = "";
     buildRepaymentSchedule();
     return;
   }
-  repaymentSchedule = saved.map((row) => ({
+  repaymentSchedule = usable.map((row) => ({
     ...row,
     selected: false,
     paymentHistory: Array.isArray(row.paymentHistory) ? row.paymentHistory.map((item) => ({ ...item })) : [],
