@@ -4599,9 +4599,7 @@ function fillPaymentInfoGrid(row) {
   const displayExcess = totalPaid > 0
     ? roundMoney(Math.max(0, totalPaid - emi))
     : roundMoney(row.registeredExcess != null ? row.registeredExcess : carriedExcess);
-  const displayDue = totalPaid > 0
-    ? roundMoney(Math.max(0, emi - totalPaid))
-    : roundMoney(row.registeredAmountDue || 0);
+  const displayDue = installmentAmountDue(row);
   const loanBalanceAfter = stagedLoanBalanceAfter(row);
   const details = [
     ["No", row.no],
@@ -4624,6 +4622,7 @@ function fillPaymentInfoGrid(row) {
     </div>
   `).join("");
   renderStagedPayments(row);
+  updateCalculateBaseAvailability();
 }
 
 function renderStagedPayments(row) {
@@ -4765,7 +4764,12 @@ function installmentPaidSoFar(row) {
 }
 
 function installmentAmountDue(row) {
-  return roundMoney(Math.max(0, roundMoney(row.emi) - installmentPaidSoFar(row)));
+  if (!row) return 0;
+  const emi = roundMoney(row.emi);
+  const totalPaid = installmentPaidSoFar(row);
+  // Match Installment Info: Amount Due stays 0 until a (partial) payment exists.
+  if (totalPaid > 0) return roundMoney(Math.max(0, emi - totalPaid));
+  return roundMoney(row.registeredAmountDue || 0);
 }
 
 function outstandingAfterPaid(row, paidAmount) {
@@ -4798,12 +4802,13 @@ function updateCalculateBaseAvailability() {
   const amountDue = row ? installmentAmountDue(row) : 0;
   const canUseAmountDue = amountDue > 0;
   amountDueOption.disabled = !canUseAmountDue;
+  amountDueOption.hidden = false;
   amountDueOption.textContent = canUseAmountDue
     ? "Amount Due"
-    : "Amount Due (no amount due)";
-  if (!canUseAmountDue && baseSelect.value === "AmountDue") {
+    : "Amount Due (0)";
+  if (!canUseAmountDue) {
+    if (baseSelect.value === "AmountDue") clearLoanCalculatorResult();
     baseSelect.value = "EMI";
-    clearLoanCalculatorResult();
   }
 }
 
@@ -5008,10 +5013,11 @@ function runLoanCalculator() {
     return;
   }
 
-  const calculateBase = paymentForm.elements.calculateBase?.value || "EMI";
+  updateCalculateBaseAvailability();
+  let calculateBase = paymentForm.elements.calculateBase?.value || "EMI";
   if (calculateBase === "AmountDue" && installmentAmountDue(row) <= 0) {
-    showToast("Amount Due is 0. Add a partial payment first, or choose Monthly Payment (EMI).");
-    return;
+    calculateBase = "EMI";
+    if (paymentForm.elements.calculateBase) paymentForm.elements.calculateBase.value = "EMI";
   }
   const result = calculateLoanPreview(row, calculateDate, { calculateBase });
   showLoanCalculatorResult(result);
