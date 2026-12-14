@@ -2810,11 +2810,8 @@ function openActionMenu(btn) {
   if (type === "installment") {
     const row = repaymentSchedule.find((item) => item.no === id);
     const isPaid = row?.paymentStatus === "Paid";
-    const canRegister = canRegisterInstallmentPayment(row);
-    editBtn.disabled = !canRegister;
-    editBtn.title = canRegister
-      ? ""
-      : "Installment is fully paid. Use View Details.";
+    editBtn.disabled = false;
+    editBtn.title = "";
     editBtn.hidden = false;
     viewBtn.disabled = !isPaid;
     viewBtn.title = isPaid ? "" : "View Details is available only for Paid installments.";
@@ -2903,10 +2900,6 @@ actionMenu.addEventListener("click", (e) => {
       return;
     }
     if (action === "edit") {
-      if (!canRegisterInstallmentPayment(row)) {
-        showToast("Installment is fully paid. Please use View Details.");
-        return;
-      }
       openRegisterPayment(row);
     }
     return;
@@ -5202,18 +5195,11 @@ function installmentRowAmountDue(row) {
 }
 
 function canRegisterInstallmentPayment(row) {
-  if (!row) return false;
-  if (row.paymentStatus !== "Paid") return true;
-  // Allow more Register Payment when Amount Due remains after a partial payment.
-  return installmentRowAmountDue(row) > 0;
+  return Boolean(row);
 }
 
 function openRegisterPayment(row) {
   if (!row) return;
-  if (!canRegisterInstallmentPayment(row)) {
-    showToast("Installment is fully paid. Please use View Details.");
-    return;
-  }
   closeMenus();
   closeAll();
   registeringInstallmentNo = row.no;
